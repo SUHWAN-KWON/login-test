@@ -1,0 +1,1 @@
+{ "name":"로그인 시험", "short_name":"로그인 시험", "id":"/login-test/", "start_url":"./", "scope":"./", "display":"standalone", "background_color":"#eef1f2", "theme_color":"#0b6b63", "icons":[{ "src":"icon.png", "sizes":"180x180", "type":"image/png" }] }
