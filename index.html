@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<!-- 홈 화면에 추가하면 주소 줄 없이 앱처럼 열리게 한다 -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="로그인 시험">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>로그인 시험</title>
+<style>
+  :root { --bg:#eef1f2; --card:#fff; --fg:#1f2529; --sub:#5b666e; --line:#d6dce0; --key:#0b6b63; --onkey:#fff; --red:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1213; --card:#181d1f; --fg:#e4e9eb; --sub:#a0abb1; --line:#374046; --key:#6cc9bf; --onkey:#10201e; --red:#f2938c; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 -apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; word-break:keep-all; overflow-wrap:break-word; }
+  main { max-width:480px; margin:0 auto; padding:calc(24px + env(safe-area-inset-top)) 20px calc(32px + env(safe-area-inset-bottom)); }
+  h1 { font-size:24px; margin:0 0 4px; } h2 { font-size:17px; margin:28px 0 8px; } p { margin:0 0 12px; } .sub { color:var(--sub); font-size:14px; }
+  .box { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-top:16px; }
+  button { font:inherit; width:100%; min-height:48px; border-radius:8px; border:1px solid var(--line); background:none; color:var(--fg); margin-top:8px; cursor:pointer; }
+  button.main { background:var(--key); color:var(--onkey); border-color:var(--key); font-weight:700; } button:disabled { opacity:.5; }
+  label { display:flex; gap:9px; align-items:center; margin:12px 0 2px; } input { width:20px; height:20px; }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0; font-size:15px; } dt { color:var(--sub); } dd { margin:0; text-align:right; }
+  .err { color:var(--red); } ol { margin:0; padding-left:20px; font-size:14px; } ol:empty::before { content:"아직 없음"; color:var(--sub); margin-left:-20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>로그인 시험</h1>
+  <p class="sub">얼굴·지문 로그인과 기기 기억이 되는지 보는 페이지입니다. 비밀번호를 묻지 않고, 입력한 것도 보내지 않습니다.</p>
+  <section class="box" id="view" aria-live="polite"></section>
+  <h2>이 기기</h2>
+  <div class="box" style="margin-top:0"><dl id="info"></dl></div>
+  <h2>기록</h2>
+  <div class="box" style="margin-top:0"><ol id="log"></ol></div>
+  <button id="wipe">이 기기의 시험 기록 지우기</button>
+  <p class="sub" style="margin-top:12px">지워도 등록한 패스키는 아이폰에 남습니다. 시험이 끝나면 아이폰의 ‘암호’ 앱에서 ‘로그인 시험’을 지워 주세요.</p>
+</main>
+<script>
+// 서버가 없는 시험 페이지: 로그인 상태는 이 브라우저에만 둔다. 실제 제품에서는 서버가 서명을 확인하고 쿠키로 기억한다
+const KEY = 'login-test', DAY = 86400000;
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+let S = { log:[], ...load() }, step = 'start', keep = true, message = '', busy = false, session = false;
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const home = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;   // 홈 화면 아이콘으로 열었는지
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const random = n => crypto.getRandomValues(new Uint8Array(n));
+
+/** 결과를 시각, 연 곳과 함께 남긴다 */
+function note(text) {
+  S.log.push(`${new Date().toLocaleTimeString('ko-KR')} [${home ? '홈 화면' : '브라우저'}] ${text}`);
+  S.log = S.log.slice(-15); save();
+}
+/** 기억한 로그인이 아직 유효한지. 쓸 때마다 30일씩 연장한다 */
+function signedIn() {
+  if (session) return true;                                             // 기억하지 않는 로그인은 이 창에서만
+  if (!S.until || S.until < Date.now()) return false;
+  S.until = Date.now() + 30 * DAY; save(); return true;
+}
+function enter(how) {
+  if (keep) S.until = Date.now() + 30 * DAY; else { S.until = 0; session = true; }
+  step = 'start'; message = ''; note(how);
+}
+/** 얼굴·지문 확인을 부르고, 실패하면 이유를 보여 준다 */
+async function ask(name, work) {
+  busy = true; message = ''; render();
+  try { await work(); }
+  catch (e) { message = `${name}하지 못했습니다. ${e.name === 'NotAllowedError' ? '취소했거나 시간이 지났습니다. 다시 눌러 주세요.' : ''} (${e.name}: ${e.message})`; note(`${name} 실패 ${e.name}`); }
+  busy = false; render();
+}
+/** 돌아온 답이 방금 보낸 물음의 것이고, 얼굴·지문·암호로 본인 확인을 했는지 본다 */
+function check(cred, challenge, type, auth) {
+  const c = JSON.parse(new TextDecoder().decode(cred.response.clientDataJSON));
+  const sent = btoa(String.fromCharCode(...challenge)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  if (c.type !== type || c.challenge !== sent || c.origin !== location.origin) throw new Error('답이 물음과 맞지 않습니다');
+  if (auth && !(new Uint8Array(auth)[32] & 4)) throw new Error('본인 확인이 되지 않았습니다');   // 33번째 바이트의 UV 표시
+}
+const ACT = {
+  next() { step = 'check'; message = ''; render(); },
+  back() { step = 'start'; message = ''; render(); },
+  /** 이 기기에 패스키를 등록한다 */
+  register: () => ask('등록', async () => {
+    const challenge = random(32);
+    const cred = await navigator.credentials.create({ publicKey:{
+      challenge, rp:{ name:'로그인 시험' }, user:{ id:random(16), name:'시험 사용자', displayName:'시험 사용자' },
+      pubKeyCredParams:[{ type:'public-key', alg:-7 }, { type:'public-key', alg:-257 }],
+      authenticatorSelection:{ authenticatorAttachment:'platform', residentKey:'required', userVerification:'required' }, timeout:60000 } });
+    check(cred, challenge, 'webauthn.create', cred.response.getAuthenticatorData?.());
+    S.known = true; enter('얼굴·지문 등록 성공');
+  }),
+  /** 등록한 패스키로 로그인한다. 사파리에서 등록한 것도 고를 수 있게 목록을 비워 보낸다 */
+  login: () => ask('로그인', async () => {
+    const challenge = random(32);
+    const cred = await navigator.credentials.get({ publicKey:{ challenge, userVerification:'required', timeout:60000 } });
+    check(cred, challenge, 'webauthn.get', cred.response.authenticatorData);
+    S.known = true; enter('얼굴·지문 로그인 성공');
+  }),
+  logout() { S.until = 0; session = false; note('로그아웃'); render(); },
+  expire() { S.until = Date.now() - DAY; session = false; note('31일이 지난 것처럼 로그인을 풂'); render(); },
+};
+const btn = (act, text, main) => `<button data-act="${act}" class="${main ? 'main' : ''}" ${busy ? 'disabled' : ''}>${text}</button>`;
+function render() {
+  const ok = window.PublicKeyCredential && isSecureContext;
+  const err = message ? `<p class="err" role="alert" style="margin-top:12px">${esc(message)}</p>` : '';
+  $('view').innerHTML = !ok ? '<p class="err">이 브라우저나 주소에서는 얼굴·지문 로그인을 쓸 수 없습니다. HTTPS 주소로 열어 주세요.</p>'
+    : signedIn() ? `<p><b>로그인되었습니다.</b></p><p class="sub">${session ? '이 창을 닫으면 로그아웃됩니다.' : `${new Date(S.until).toLocaleDateString('ko-KR')}까지 기억합니다. 열 때마다 30일씩 늘어납니다.`} 페이지를 닫았다 다시 열어 보세요.</p>${btn('expire', '31일이 지난 것처럼 해 보기')}${btn('logout', '로그아웃')}`
+    : step === 'check' ? `<p><b>이 기기를 등록합니다.</b></p><p class="sub">단추를 누르면 Face ID나 지문 확인이 나옵니다.</p>${btn('register', '얼굴·지문 등록', true)}<label><input type="checkbox" id="keep" ${keep ? 'checked' : ''}>이 기기 기억하기 (30일)</label>${err}${btn('back', '뒤로')}`
+    : S.known ? `<p><b>다시 로그인해 주세요.</b></p>${btn('login', '얼굴·지문으로 로그인', true)}${err}`
+    : `<p><b>처음 쓰는 기기입니다.</b></p><p class="sub">실제로는 여기서 Mattermost 계정을 확인합니다. 시험에서는 건너뜁니다.</p>${btn('next', '시험 계정으로 시작', true)}${btn('login', '이미 등록했다면 얼굴·지문으로 로그인')}${err}`;
+  $('log').innerHTML = S.log.map(x => `<li>${esc(x)}</li>`).join('');
+}
+document.addEventListener('click', ev => { const a = ev.target.closest('[data-act]'); if (a) ACT[a.dataset.act](); });
+document.addEventListener('change', ev => { if (ev.target.id === 'keep') keep = ev.target.checked; });
+$('wipe').addEventListener('click', () => { localStorage.removeItem(KEY); S = { log:[] }; session = false; step = 'start'; message = ''; render(); });
+
+/** 기기 상태 표 */
+async function info() {
+  let bio = '확인 못 함';
+  try { bio = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable() ? '사용 가능' : '사용 불가 (화면 잠금 확인)'; } catch { }
+  const ios = navigator.userAgent.match(/Version\/([\d.]+)/);
+  $('info').innerHTML = [['연 곳', home ? '홈 화면 아이콘' : '브라우저'], ['얼굴·지문 확인', bio], ['HTTPS 연결', isSecureContext ? '정상' : '아님'], ['브라우저 버전', ios ? ios[1] : '알 수 없음']].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+}
+render(); info();
+</script>
+</body>
+</html>
